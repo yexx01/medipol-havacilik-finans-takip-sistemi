@@ -853,6 +853,7 @@ console.log("Firebase bağlantısı hazır!");
     let adminAccounts = JSON.parse(localStorage.getItem('medipol_havacilik_admins')) || [];
     let customLogoDataUrl = localStorage.getItem('medipol_havacilik_custom_logo') || null;
     let manualOverrides = JSON.parse(localStorage.getItem('medipol_havacilik_overrides')) || {};
+let cashBaseline = JSON.parse(localStorage.getItem('medipol_havacilik_cash_baseline')) || null;
     let currentOverrideTarget = null;
 
     // =========================================================================
@@ -1185,10 +1186,32 @@ console.log("Firebase bağlantısı hazır!");
       if (!manualOverrides[selectedYear].months) manualOverrides[selectedYear].months = {};
       if (!manualOverrides[selectedYear].months[selectedMonth]) manualOverrides[selectedYear].months[selectedMonth] = {};
 
-      if (currentOverrideTarget === 'totalCash') {
-        manualOverrides[selectedYear].totalCash = val;
-      } else if (currentOverrideTarget === 'monthIncome') {
-        manualOverrides[selectedYear].months[selectedMonth].income = Math.abs(val);
+     if (currentOverrideTarget === 'totalCash') {
+  const now = new Date();
+
+  cashBaseline = {
+    amount: val,
+    cutoffId: Date.now(),
+    startYear: String(now.getFullYear()),
+    startMonth: now.getMonth()
+  };
+
+  localStorage.setItem(
+    'medipol_havacilik_cash_baseline',
+    JSON.stringify(cashBaseline)
+  );
+
+  if (isAdmin && auth.currentUser && !auth.currentUser.isAnonymous) {
+    db.collection('appData').doc('cashBaseline').set({
+      ...cashBaseline,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }).catch(error => {
+      console.error('Başlangıç kasası kayıt hatası:', error);
+      alert('Başlangıç kasası buluta kaydedilemedi.');
+    });
+  }
+
+} else if (currentOverrideTarget === 'monthIncome') {        manualOverrides[selectedYear].months[selectedMonth].income = Math.abs(val);
       } else if (currentOverrideTarget === 'monthExpense') {
         manualOverrides[selectedYear].months[selectedMonth].expense = Math.abs(val);
       }
@@ -1248,6 +1271,42 @@ async function loadFirebaseData(user) {
 
   const txSnap = await txRef.get();
   const duesSnap = await duesRef.get();
+// Manuel başlangıç kasasını Firebase'den yükle
+const cashBaselineRef = db.collection('appData').doc('cashBaseline');
+const cashBaselineSnap = await cashBaselineRef.get();
+
+if (cashBaselineSnap.exists) {
+  cashBaseline = cashBaselineSnap.data();
+
+  localStorage.setItem(
+    'medipol_havacilik_cash_baseline',
+    JSON.stringify(cashBaseline)
+  );
+} else {
+  // Eski manuel kasa tutarını yeni sisteme aktar
+  const oldCash = manualOverrides[selectedYear]?.totalCash;
+
+  if (cashBaseline === null && oldCash !== undefined) {
+    cashBaseline = {
+      amount: Number(oldCash),
+      setAt: Date.now()
+    };
+  }
+
+  if (cashBaseline !== null && isAdmin) {
+    await cashBaselineRef.set({
+      ...cashBaseline,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  }
+
+  if (cashBaseline !== null) {
+    localStorage.setItem(
+      'medipol_havacilik_cash_baseline',
+      JSON.stringify(cashBaseline)
+    );
+  }
+}
 
   if (txSnap.exists) {
     transactions = txSnap.data().items || [];
@@ -2080,13 +2139,87 @@ function saveDuesLocal() {
       }
 
       let runningCash = 0;
-      for (let i = 0; i < 12; i++) {
-        monthlyNet[i] = monthlyIncome[i] - monthlyExpense[i];
-        runningCash += monthlyNet[i];
-        cumulativeBalance[i] = runningCash;
+
+if (cashBaseline === null) {
+  for (let i = 0; i < 12; i++) {
+    monthlyNet[i] = monthlyIncome[i] - monthlyExpense[i];
+    runningCash += monthlyNet[i];
+    cumulativeBalance[i] = runningCash;
+  }
+} else {
+  const baselineYear = Number(cashBaseline.startYear);
+  const selectedYearNumber = Number(selectedYear);
+
+  const eligibleTransactions = transactions.filter(t =>
+    Number(t.id) > Number(cashBaseline.cutoffId)
+  );
+
+  if (selectedYearNumber < baselineYear) {
+    for (let i = 0; i < 12; i++) {
+      cumulativeBalance[i] = 0;
+    }
+  } else {
+    if (selectedYearNumber > baselineYear) {
+      const yearStart = `${selectedYear}-01-01`;
+
+      runningCash = Number(cashBaseline.amount);
+
+      eligibleTransactions.forEach(t => {
+        if (t.date < yearStart) {
+          runningCash += t.type === 'income'
+            ? Number(t.amount)
+            : -Number(t.amount);
+        }
+      });
+    }
+
+    for (let i = 0; i < 12; i++) {
+      if (
+        selectedYearNumber === baselineYear &&
+        i < Number(cashBaseline.startMonth)
+      ) {
+        cumulativeBalance[i] = 0;
+        continue;
       }
 
-      const totalCash = yearOv.totalCash !== undefined ? Number(yearOv.totalCash) : runningCash;
+      if (
+        selectedYearNumber === baselineYear &&
+        i === Number(cashBaseline.startMonth)
+      ) {
+        runningCash = Number(cashBaseline.amount);
+      }
+
+      const monthTransactions = eligibleTransactions.filter(t =>
+        t.date.startsWith(`${selectedYear}-${String(i + 1).padStart(2, '0')}`)
+      );
+
+      monthTransactions.forEach(t => {
+        runningCash += t.type === 'income'
+          ? Number(t.amount)
+          : -Number(t.amount);
+      });
+
+      cumulativeBalance[i] = runningCash;
+    }
+  }
+}
+      const baseline = cashBaseline;
+
+let totalCash = runningCash;
+
+if (baseline !== null) {
+  const newTransactions = transactions.filter(t =>
+    Number(t.id) > Number(baseline.cutoffId)
+  );
+
+  const newNet = newTransactions.reduce((total, t) => {
+    return total + (t.type === 'income'
+      ? Number(t.amount)
+      : -Number(t.amount));
+  }, 0);
+
+  totalCash = Number(baseline.amount) + newNet;
+}
       const selInc = monthlyIncome[selectedMonth];
       const selExp = monthlyExpense[selectedMonth];
       const selNet = selInc - selExp;
@@ -2096,9 +2229,9 @@ function saveDuesLocal() {
       const expCount = monthTx.filter(t => t.type === 'expense').length;
 
       document.getElementById('kpiTotalCash').textContent = formatTRY(totalCash);
-      document.getElementById('kpiCashTrend').innerHTML = yearOv.totalCash !== undefined
-        ? `<span class="text-cyan-300">Yönetici tarafından manuel güncellendi</span>`
-        : `<span>Tüm aylar kümülatif toplamı</span>`;
+      document.getElementById('kpiCashTrend').innerHTML = cashBaseline !== null
+  ? `<span class="text-cyan-300">Başlangıç kasası ve sonraki işlemler</span>`
+  : `<span>Tüm aylar kümülatif toplamı</span>`;
 
       const netEl = document.getElementById('kpiMonthNet');
       netEl.textContent = (selNet >= 0 ? '+' : '') + formatTRY(selNet);
