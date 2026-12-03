@@ -2708,6 +2708,7 @@ async function loginAdminAccount(e) {
       localStorage.removeItem('medipol_havacilik_overrides');
       saveLocal();
       updateDashboard();
+updateAdminUI();
     }
 // ==========================================
 // OTOMATİK KULLANICI DOĞRULAMA
@@ -2743,10 +2744,17 @@ auth.onAuthStateChanged(async (user) => {
         ? 'Firebase: Yönetici bağlantısı kuruldu.'
         : 'Firebase: Salt okunur bağlantı kuruldu.'
     );
-    applyClubLogo();
-    renderMonthPills();
-    updateDashboard();
-    loadArchiveMetadata();
+
+  } catch (error) {
+    console.error('Firebase veri yükleme hatası:', error);
+  }
+});
+
+// Sayfa başlangıç işlemleri
+applyClubLogo();
+renderMonthPills();
+updateDashboard();
+loadArchiveMetadata();
   </script>
 </body>
 </html>
