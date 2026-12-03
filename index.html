@@ -1238,6 +1238,55 @@ console.log("Firebase bağlantısı hazır!");
     let duesMembers = JSON.parse(localStorage.getItem('medipol_havacilik_dues')) || DEFAULT_DUES_MEMBERS;
     let activePopoverTarget = null;
 
+// ==========================================
+// FIRESTORE VERİ YÜKLEME VE SENKRONİZASYON
+// ==========================================
+
+async function loadFirebaseData(user) {
+  const txRef = db.collection('appData').doc('transactions');
+  const duesRef = db.collection('appData').doc('dues');
+
+  const txSnap = await txRef.get();
+  const duesSnap = await duesRef.get();
+
+  if (txSnap.exists) {
+    transactions = txSnap.data().items || [];
+    localStorage.setItem(
+      'medipol_havacilik_tx',
+      JSON.stringify(transactions)
+    );
+  } else if (isAdmin) {
+    await txRef.set({
+      items: transactions,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  }
+
+  if (duesSnap.exists) {
+    duesMembers = duesSnap.data().items || [];
+    localStorage.setItem(
+      'medipol_havacilik_dues',
+      JSON.stringify(duesMembers)
+    );
+  } else if (isAdmin) {
+    await duesRef.set({
+      items: duesMembers,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  }
+
+  updateDashboard();
+  updateAdminUI();
+}
+
+
+
+  } catch (error) {
+    console.error('Firebase veri yükleme hatası:', error);
+  }
+});
+
+
     const DEFAULT_TRANSACTIONS = [
       { id: 1, date: '2026-01-05', desc: '2026 Dönem Başı Devir Kasası', amount: 8500, type: 'income', source: 'Devir Kaydı' },
       { id: 2, date: '2026-01-18', desc: 'Ocak Ayı Üye Aidat Tahsilatı', amount: 4200, type: 'income', source: 'Banka Özeti' },
@@ -1273,13 +1322,41 @@ console.log("Firebase bağlantısı hazır!");
     }
 
     function saveLocal() {
-      localStorage.setItem('medipol_havacilik_tx', JSON.stringify(transactions));
-    }
+  // Tarayıcıya kaydet
+  localStorage.setItem(
+    'medipol_havacilik_tx',
+    JSON.stringify(transactions)
+  );
 
-    function saveDuesLocal() {
-      localStorage.setItem('medipol_havacilik_dues', JSON.stringify(duesMembers));
-    }
+  // Firebase'e kaydet
+  if (isAdmin && auth.currentUser && !auth.currentUser.isAnonymous) {
+    db.collection('appData').doc('transactions').set({
+      items: transactions,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }).catch(error => {
+      console.error('Gelir-gider kayıt hatası:', error);
+      alert('Veriler buluta kaydedilemedi. İnternet bağlantısını kontrol et.');
+    });
+  }
+}
+   function saveDuesLocal() {
+  // Tarayıcıya kaydet
+  localStorage.setItem(
+    'medipol_havacilik_dues',
+    JSON.stringify(duesMembers)
+  );
 
+  // Firebase'e kaydet
+  if (isAdmin && auth.currentUser && !auth.currentUser.isAnonymous) {
+    db.collection('appData').doc('dues').set({
+      items: duesMembers,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }).catch(error => {
+      console.error('Aidat kayıt hatası:', error);
+      alert('Aidat verileri buluta kaydedilemedi.');
+    });
+  }
+}
     function showImportBanner(htmlMsg, isError = false) {
       const banner = document.getElementById('importResultBanner');
       banner.innerHTML = htmlMsg;
@@ -2507,22 +2584,18 @@ console.log("Firebase bağlantısı hazır!");
       }
     }
 
-    function openAdminModal() {
-      if (isAdmin) {
-        isAdmin = false;
-        currentAdminUser = null;
-        closeLogoModal();
-        closeKpiOverrideModal();
-        updateAdminUI();
-        return;
-      }
-      document.getElementById('adminModal').classList.remove('hidden');
-      if (adminAccounts.length === 0) {
-        showAdminStep('code');
-      } else {
-        showAdminStep('login');
-      }
-    }
+    
+function openAdminModal() {
+  if (isAdmin) {
+    auth.signOut();
+    closeLogoModal();
+    closeKpiOverrideModal();
+    return;
+  }
+
+  document.getElementById('adminModal').classList.remove('hidden');
+  showAdminStep('login');
+}
 
     function closeAdminModal() {
       document.getElementById('adminModal').classList.add('hidden');
@@ -2559,24 +2632,36 @@ console.log("Firebase bağlantısı hazır!");
       updateAdminUI();
     }
 
-    function loginAdminAccount(e) {
-      e.preventDefault();
-      const username = document.getElementById('loginUsernameInput').value.trim();
-      const password = document.getElementById('loginPasswordInput').value;
+    
+async function loginAdminAccount(e) {
+  e.preventDefault();
 
-      const matched = adminAccounts.find(
-        acc => acc.username.toLowerCase() === username.toLowerCase() && acc.password === password
-      );
+  const email = document.getElementById('loginUsernameInput').value.trim();
+  const password = document.getElementById('loginPasswordInput').value;
 
-      if (matched) {
-        isAdmin = true;
-        currentAdminUser = matched.username;
-        closeAdminModal();
-        updateAdminUI();
-      } else {
-        document.getElementById('loginErrorText').classList.remove('hidden');
-      }
+  try {
+    const credential = await auth.signInWithEmailAndPassword(email, password);
+    const adminDoc = await db.collection('admins')
+      .doc(credential.user.uid).get();
+
+    if (!adminDoc.exists || adminDoc.data().role !== 'admin') {
+      await auth.signOut();
+      document.getElementById('loginErrorText').textContent =
+        'Bu hesap yönetici yetkisine sahip değil.';
+      document.getElementById('loginErrorText').classList.remove('hidden');
+      return;
     }
+
+    currentAdminUser = email;
+    closeAdminModal();
+
+  } catch (error) {
+    console.error('Yönetici giriş hatası:', error);
+    document.getElementById('loginErrorText').textContent =
+      'E-posta veya şifre hatalı.';
+    document.getElementById('loginErrorText').classList.remove('hidden');
+  }
+}
 
     function updateAdminUI() {
       document.getElementById('section-upload').classList.toggle('hidden', !isAdmin);
@@ -2624,7 +2709,40 @@ console.log("Firebase bağlantısı hazır!");
       saveLocal();
       updateDashboard();
     }
+// ==========================================
+// OTOMATİK KULLANICI DOĞRULAMA
+// ==========================================
 
+auth.onAuthStateChanged(async (user) => {
+  try {
+    if (!user) {
+      await auth.signInAnonymously();
+      return;
+    }
+
+    isAdmin = false;
+    currentAdminUser = null;
+
+    if (!user.isAnonymous) {
+      const adminDoc = await db.collection('admins')
+        .doc(user.uid).get();
+
+      if (!adminDoc.exists || adminDoc.data().role !== 'admin') {
+        await auth.signOut();
+        return;
+      }
+
+      isAdmin = true;
+      currentAdminUser = user.email || 'Yönetici';
+    }
+
+    await loadFirebaseData(user);
+
+    console.log(
+      isAdmin
+        ? 'Firebase: Yönetici bağlantısı kuruldu.'
+        : 'Firebase: Salt okunur bağlantı kuruldu.'
+    );
     applyClubLogo();
     renderMonthPills();
     updateDashboard();
