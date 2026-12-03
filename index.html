@@ -1327,7 +1327,15 @@ async function loadFirebaseData(user) {
   // Firebase'e kaydet
   if (isAdmin && auth.currentUser && !auth.currentUser.isAnonymous) {
     db.collection('appData').doc('transactions').set({
-      items: transactions,
+      items: transactions.map(item => {
+        const temizKayit = { ...item };
+
+        if (temizKayit.refNo === undefined) {
+          temizKayit.refNo = '';
+        }
+
+        return temizKayit;
+      }),
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     }).catch(error => {
       console.error('Gelir-gider kayıt hatası:', error);
@@ -1335,7 +1343,7 @@ async function loadFirebaseData(user) {
     });
   }
 }
-   function saveDuesLocal() {
+function saveDuesLocal() {
   // Tarayıcıya kaydet
   localStorage.setItem(
     'medipol_havacilik_dues',
@@ -1345,7 +1353,17 @@ async function loadFirebaseData(user) {
   // Firebase'e kaydet
   if (isAdmin && auth.currentUser && !auth.currentUser.isAnonymous) {
     db.collection('appData').doc('dues').set({
-      items: duesMembers,
+      items: duesMembers.map(item => {
+        const temizKayit = { ...item };
+
+        Object.keys(temizKayit).forEach(key => {
+          if (temizKayit[key] === undefined) {
+            temizKayit[key] = '';
+          }
+        });
+
+        return temizKayit;
+      }),
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     }).catch(error => {
       console.error('Aidat kayıt hatası:', error);
@@ -1353,7 +1371,7 @@ async function loadFirebaseData(user) {
     });
   }
 }
-    function showImportBanner(htmlMsg, isError = false) {
+       function showImportBanner(htmlMsg, isError = false) {
       const banner = document.getElementById('importResultBanner');
       banner.innerHTML = htmlMsg;
       banner.className = isError
