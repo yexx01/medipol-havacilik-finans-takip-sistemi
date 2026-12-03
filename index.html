@@ -6,6 +6,9 @@
   <title>Medipol Havacılık Kulübü — Finansal Takip Paneli</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -823,6 +826,26 @@
 
     let selectedYear = '2026';
     let selectedMonth = 11;
+
+// ==========================================
+// FIREBASE BAĞLANTISI
+// ==========================================
+const firebaseConfig = {
+  apiKey: "AIzaSyB2PyKWNXnOqEBBiAKlk9L7fZ47ckW5M_U",
+  authDomain: "medipolhavacilikfinans.firebaseapp.com",
+  projectId: "medipolhavacilikfinans",
+  storageBucket: "medipolhavacilikfinans.firebasestorage.app",
+  messagingSenderId: "588641468714",
+  appId: "1:588641468714:web:69a9c779c1c185cca9de53",
+  measurementId: "G-TM4W5WGE2Y"
+};
+
+const firebaseApp = firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+
+console.log("Firebase bağlantısı hazır!");
+
     let isAdmin = false;
     let isDuesUnlocked = false;
     let activeViewMode = 'finance';
